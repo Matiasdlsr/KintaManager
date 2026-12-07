@@ -18,10 +18,10 @@ let activeSock = null;
 // ============================================================================
 const CONFIG = {
   // ID del Google Sheet "Calendario" (el que tiene las pestañas Septiembre..Marzo)
-  CALENDARIO_SPREADSHEET_ID: '1uvvZhG4upsEhIAUBuXy4DXJuwFGeNGgtyYO4o9V6O4E',
+  CALENDARIO_SPREADSHEET_ID: '1Ka_pm5_PiridHTczNQ9wEZNWfLU-8T7JIuFuJLT4DXI',
 
   // ID del Google Sheet "Hoja de detalles"
-  DETALLES_SPREADSHEET_ID: '1e9WwMuXKbAJOUIK3J2VX3GtPu1pqAu_zIwME_JKWK_w',
+  DETALLES_SPREADSHEET_ID: '1ZCj-_RfQG-IFv55mftnGRVBQBctHHFDvZ9ydNd4NQrw',
 
   // Nombre exacto de la pestaña dentro del archivo "Hoja de detalles"
   SHEET_DETALLES: '2026/2027',
@@ -552,7 +552,7 @@ function handleVisita(rawText) {
     `🕒 Horario: *${timeObj.normalized} hs*`;
 
   if (detalle) {
-    respuesta += `\n👤 Detalle: *${detalle}*`;
+    respuesta += `\n👤 Nombre: *${detalle}*`;
   }
 
   respuesta += faltanMenosDe24Hs
