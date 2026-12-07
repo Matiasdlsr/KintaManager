@@ -607,7 +607,7 @@ function detectarComandoParecido(palabra) {
 // ============================================================================
 // CONEXIÓN WHATSAPP (BAILEYS MULTI-DEVICE)
 // ============================================================================
-
+let announcedStartup = false;
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('./auth_info_baileys');
   const { version } = await fetchLatestBaileysVersion();
@@ -621,7 +621,7 @@ async function startBot() {
 
   sock.ev.on('creds.update', saveCreds);
 
-  sock.ev.on('connection.update', (update) => {
+  sock.ev.on('connection.update',async (update) => {
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
@@ -642,6 +642,12 @@ async function startBot() {
     } else if (connection === 'open') {
       activeSock = sock;
       console.log('✅ Bot conectado a WhatsApp y listo para recibir comandos.');
+      if (!announcedStartup && CONFIG.TARGET_GROUP_JID) {
+        announcedStartup = true;
+        await sock.sendMessage(CONFIG.TARGET_GROUP_JID, {
+          text: '🟢 *Bot en línea* y listo para recibir comandos.',
+        });
+      }
     }
   });
 
@@ -710,6 +716,29 @@ async function startBot() {
     }
   });
 }
+let isShuttingDown = false;
+
+async function gracefulShutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`\n🛑 Señal ${signal} recibida. Cerrando bot...`);
+
+  if (activeSock && CONFIG.TARGET_GROUP_JID) {
+    try {
+      await activeSock.sendMessage(CONFIG.TARGET_GROUP_JID, {
+        text: '🔴 *Bot apagado* (en mantenimiento o fuera de línea). Los comandos no se responderán hasta que vuelva a conectarse.',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    } catch (err) {
+      console.error('No se pudo enviar el mensaje de apagado:', err.message);
+    }
+  }
+
+  process.exit(0);
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
 startBot();
 setInterval(checkAndSendReminders, 30 * 1000);
