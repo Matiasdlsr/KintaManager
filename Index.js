@@ -13,16 +13,16 @@ const pino = require('pino');
 // ============================================================================
 const CONFIG = {
   // ID del Google Sheet "Calendario" (el que tiene las pestañas Septiembre..Marzo)
-  CALENDARIO_SPREADSHEET_ID: 'https://docs.google.com/spreadsheets/d/1uvvZhG4upsEhIAUBuXy4DXJuwFGeNGgtyYO4o9V6O4E/edit?usp=sharing',
+  CALENDARIO_SPREADSHEET_ID: '1uvvZhG4upsEhIAUBuXy4DXJuwFGeNGgtyYO4o9V6O4E',
 
   // ID del Google Sheet "Hoja de detalles"
-  DETALLES_SPREADSHEET_ID: 'https://docs.google.com/spreadsheets/d/1e9WwMuXKbAJOUIK3J2VX3GtPu1pqAu_zIwME_JKWK_w/edit?usp=sharing',
+  DETALLES_SPREADSHEET_ID: '1e9WwMuXKbAJOUIK3J2VX3GtPu1pqAu_zIwME_JKWK_w',
 
   // Nombre exacto de la pestaña dentro del archivo "Hoja de detalles"
   SHEET_DETALLES: '2026/2027',
 
   // ID del grupo de WhatsApp (ej: '120363012345678901@g.us')
-  TARGET_GROUP_JID: '',
+  TARGET_GROUP_JID: '120363432949217266@g.us',
 
   // Ruta al archivo de credenciales de Google Service Account
   CREDENTIALS_PATH: './credentials.json',
@@ -404,6 +404,32 @@ async function handleConsulta(rawText) {
   return ocupado ? '🔴 Ocupado' : '🟢 Disponible';
 }
 
+function handleComandos() {
+  return (
+    '📋 *COMANDOS DISPONIBLES*\n\n' +
+    '1️⃣ *Consultar disponibilidad:*\n' +
+    'consulta DD/MM/AAAA\n' +
+    '_Ejemplo:_ `consulta 15/01/2027`\n\n' +
+    '2️⃣ *Registrar una reserva:*\n' +
+    'reservar\n' +
+    'Nombre\n' +
+    'DD/MM/AAAA\n' +
+    'Monto total\n' +
+    'Seña\n' +
+    'Comentario _(opcional)_\n\n' +
+    '_Ejemplo:_\n' +
+    'reservar\n' +
+    'Juan Pérez\n' +
+    '15/01/2027\n' +
+    '250000\n' +
+    '80000\n' +
+    'Cumpleaños\n\n' +
+    '3️⃣ *Cancelar una reserva:*\n' +
+    'cancelar DD/MM/AAAA\n' +
+    '_Ejemplo:_ `cancelar 15/01/2027`'
+  );
+}
+
 // ============================================================================
 // CONEXIÓN WHATSAPP (BAILEYS MULTI-DEVICE)
 // ============================================================================
@@ -483,6 +509,8 @@ async function startBot() {
           reply = await handleCancelar(text);
         } else if (firstWord === 'consulta') {
           reply = await handleConsulta(text);
+        } else if (firstWord === 'comandos') {
+          reply = handleComandos();
         }
 
         if (reply) {
