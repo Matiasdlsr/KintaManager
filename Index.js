@@ -258,17 +258,39 @@ async function paintCalendarCell(sheets, sheetId, rowIndex, colIndex, colorRgb) 
 // LÓGICA DE COMANDOS (reservar / cancelar / consulta)
 // ============================================================================
 
+const FORMATOS = {
+  reservar:
+    'reservar\n' +
+    'Nombre\n' +
+    'DD/MM/AAAA\n' +
+    'Monto total\n' +
+    'Seña\n' +
+    'Comentario _(opcional)_\n\n' +
+    '_Ejemplo:_\n' +
+    'reservar\n' +
+    'Juan Pérez\n' +
+    '15/01/2027\n' +
+    '250000\n' +
+    '80000\n' +
+    'Cumpleaños',
+  cancelar:
+    'cancelar DD/MM/AAAA\n' +
+    '_Ejemplo:_ `cancelar 15/01/2027`',
+  consulta:
+    'consulta DD/MM/AAAA\n' +
+    '_Ejemplo:_ `consulta 15/01/2027`',
+  comandos:
+    'comandos',
+};
+
+function formatError(comando, motivo = '') {
+  const detalle = motivo ? ` (${motivo})` : '';
+  return `⚠️ Error${detalle}.\nEl formato de *"${comando}"* es:\n\n${FORMATOS[comando]}`;
+}
+
 async function handleReservar(lines) {
   if (lines.length < 5) {
-    return (
-      '⚠️ *Formato incorrecto.* Usá:\n' +
-      'reservar\n' +
-      'Nombre\n' +
-      'DD/MM/AAAA\n' +
-      'Monto total\n' +
-      'Seña\n' +
-      'Comentario _(opcional)_'
-    );
+    return formatError('reservar', 'faltan datos o no están separados por renglón');
   }
 
   const nombre = lines[1].trim();
@@ -277,10 +299,10 @@ async function handleReservar(lines) {
   const sena = parseMoney(lines[4]);
   const comentario = lines.slice(5).join(' ').trim();
 
-  if (!nombre) return '⚠️ Falta indicar el *Nombre* de la reserva.';
-  if (!dateObj) return '⚠️ Fecha inválida. Usá el formato *DD/MM/AAAA* (ej: `15/01/2027`).';
-  if (Number.isNaN(montoTotal)) return '⚠️ El *Monto total* no es un número válido.';
-  if (Number.isNaN(sena)) return '⚠️ La *Seña* no es un número válido.';
+  if (!nombre) return formatError('reservar', 'falta el nombre');
+  if (!dateObj) return formatError('reservar', 'fecha inválida');
+  if (Number.isNaN(montoTotal)) return formatError('reservar', 'monto total inválido');
+  if (Number.isNaN(sena)) return formatError('reservar', 'seña inválida');
   if (sena > montoTotal) return '⚠️ La *Seña* no puede ser mayor al *Monto total*.';
 
   const sheets = await getSheetsClient();
@@ -339,7 +361,7 @@ async function handleCancelar(rawText) {
   const dateObj = parseDateInput(datePart);
 
   if (!dateObj) {
-    return '⚠️ Indicá una fecha válida para cancelar. Ejemplo: `cancelar 15/01/2027`';
+    return formatError('cancelar', 'fecha inválida o faltante');
   }
 
   const sheets = await getSheetsClient();
@@ -387,7 +409,7 @@ async function handleConsulta(rawText) {
   const dateObj = parseDateInput(datePart);
 
   if (!dateObj) {
-    return '⚠️ Indicá una fecha válida para consultar. Ejemplo: `consulta 15/01/2027`';
+    return formatError('consulta', 'fecha inválida o faltante');
   }
 
   const sheets = await getSheetsClient();
@@ -407,28 +429,43 @@ async function handleConsulta(rawText) {
 function handleComandos() {
   return (
     '📋 *COMANDOS DISPONIBLES*\n\n' +
-    '1️⃣ *Consultar disponibilidad:*\n' +
-    'consulta DD/MM/AAAA\n' +
-    '_Ejemplo:_ `consulta 15/01/2027`\n\n' +
-    '2️⃣ *Registrar una reserva:*\n' +
-    'reservar\n' +
-    'Nombre\n' +
-    'DD/MM/AAAA\n' +
-    'Monto total\n' +
-    'Seña\n' +
-    'Comentario _(opcional)_\n\n' +
-    '_Ejemplo:_\n' +
-    'reservar\n' +
-    'Juan Pérez\n' +
-    '15/01/2027\n' +
-    '250000\n' +
-    '80000\n' +
-    'Cumpleaños\n\n' +
-    '3️⃣ *Cancelar una reserva:*\n' +
-    'cancelar DD/MM/AAAA\n' +
-    '_Ejemplo:_ `cancelar 15/01/2027`'
+    `1️⃣ *Consultar disponibilidad:*\n${FORMATOS.consulta}\n\n` +
+    `2️⃣ *Registrar una reserva:*\n${FORMATOS.reservar}\n\n` +
+    `3️⃣ *Cancelar una reserva:*\n${FORMATOS.cancelar}`
   );
 }
+
+/**
+ * Detecta si la primera palabra es un comando mal escrito (ej: "reserva", "consultar", "canselar").
+ */
+function detectarComandoParecido(palabra) {
+  const clean = normalizeText(palabra);
+  if (clean.length < 6 || clean.length > 10) return null;
+
+  const validos = Object.keys(FORMATOS);
+  for (const cmd of validos) {
+    // Distancia de edición (Levenshtein) máxima de 2 letras
+    const dp = Array.from({ length: clean.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= cmd.length; j++) dp[0][j] = j;
+
+    for (let i = 1; i <= clean.length; i++) {
+      for (let j = 1; j <= cmd.length; j++) {
+        const cost = clean[i - 1] === cmd[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(
+          dp[i - 1][j] + 1,
+          dp[i][j - 1] + 1,
+          dp[i - 1][j - 1] + cost
+        );
+      }
+    }
+
+    if (dp[clean.length][cmd.length] <= 2) {
+      return cmd;
+    }
+  }
+  return null;
+}
+
 
 // ============================================================================
 // CONEXIÓN WHATSAPP (BAILEYS MULTI-DEVICE)
@@ -511,6 +548,11 @@ async function startBot() {
           reply = await handleConsulta(text);
         } else if (firstWord === 'comandos') {
           reply = handleComandos();
+        } else {
+          const sugerido = detectarComandoParecido(firstWord);
+          if (sugerido) {
+            reply = `⚠️ Comando no reconocido.\nEl formato de *"${sugerido}"* es:\n\n${FORMATOS[sugerido]}`;
+          }
         }
 
         if (reply) {
