@@ -1,0 +1,6 @@
+node_modules/
+credentials.json
+auth_info_baileys/
+.env
+*.log
+credentials*.json
