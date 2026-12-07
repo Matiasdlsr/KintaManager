@@ -141,7 +141,8 @@ function parseTimeInput(raw) {
 function loadVisitas() {
   try {
     if (!fs.existsSync(VISITAS_PATH)) return [];
-    const data = fs.readFileSync(VISITAS_PATH, 'utf8');
+    const data = fs.readFileSync(VISITAS_PATH, 'utf8').trim();
+    if (!data) return [];
     return JSON.parse(data);
   } catch (err) {
     console.error('❌ Error leyendo visitas.json:', err);
@@ -566,7 +567,7 @@ function handleComandos() {
     '📋 *COMANDOS DISPONIBLES*\n\n' +
     `1️⃣ *Consultar disponibilidad:*\n${FORMATOS.consulta}\n\n` +
     `2️⃣ *Registrar una reserva:*\n${FORMATOS.reservar}\n\n` +
-    `3️⃣ *Cancelar una reserva:*\n${FORMATOS.cancelar}`
+    `3️⃣ *Cancelar una reserva:*\n${FORMATOS.cancelar}\n\n`+
     `4️⃣ *Agendar una visita (avisa 24 hs antes):*\n${FORMATOS.visita}`
   );
 }
