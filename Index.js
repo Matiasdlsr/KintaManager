@@ -7,6 +7,11 @@ const {
 const { google } = require('googleapis');
 const qrcode = require('qrcode-terminal');
 const pino = require('pino');
+const fs = require('fs');
+const path = require('path');
+
+const VISITAS_PATH = path.join(__dirname, 'visitas.json');
+let activeSock = null;
 
 // ============================================================================
 // CONFIGURACIÓN PRINCIPAL (Completar con tus datos)
@@ -116,7 +121,76 @@ function parseMoney(raw) {
 function formatMoney(amount) {
   return '$' + Number(amount || 0).toLocaleString('es-AR');
 }
+function parseTimeInput(raw) {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/hs?$/i, '').trim();
+  const match = cleaned.match(/^(\d{1,2})[:\.](\d{2})$/);
+  if (!match) return null;
 
+  const hour = parseInt(match[1], 10);
+  const minute = parseInt(match[2], 10);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+
+  return {
+    hour,
+    minute,
+    normalized: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+  };
+}
+
+function loadVisitas() {
+  try {
+    if (!fs.existsSync(VISITAS_PATH)) return [];
+    const data = fs.readFileSync(VISITAS_PATH, 'utf8');
+    return JSON.parse(data);
+  } catch (err) {
+    console.error('❌ Error leyendo visitas.json:', err);
+    return [];
+  }
+}
+
+function saveVisitas(visitas) {
+  fs.writeFileSync(VISITAS_PATH, JSON.stringify(visitas, null, 2), 'utf8');
+}
+
+async function checkAndSendReminders() {
+  if (!activeSock || !CONFIG.TARGET_GROUP_JID) return;
+
+  const visitas = loadVisitas();
+  if (visitas.length === 0) return;
+
+  const now = Date.now();
+  let updated = false;
+
+  // Limpia visitas que ya pasaron hace más de 24 horas
+  const vigentes = visitas.filter((v) => now - v.visitTimestamp < 24 * 60 * 60 * 1000);
+  if (vigentes.length !== visitas.length) updated = true;
+
+  for (const visita of vigentes) {
+    if (!visita.notified && now >= visita.reminderTimestamp) {
+      let msg =
+        `⏰ *RECORDATORIO DE VISITA (Mañana)*\n` +
+        `📅 Fecha: *${visita.fecha}*\n` +
+        `🕒 Horario: *${visita.hora} hs*`;
+
+      if (visita.detalle) {
+        msg += `\n👤 Detalle: *${visita.detalle}*`;
+      }
+
+      try {
+        await activeSock.sendMessage(CONFIG.TARGET_GROUP_JID, { text: msg });
+        visita.notified = true;
+        updated = true;
+      } catch (err) {
+        console.error('❌ Error enviando recordatorio de visita:', err);
+      }
+    }
+  }
+
+  if (updated) {
+    saveVisitas(vigentes);
+  }
+}
 // ============================================================================
 // INTEGRACIÓN CON GOOGLE SHEETS API
 // ============================================================================
@@ -281,6 +355,9 @@ const FORMATOS = {
     '_Ejemplo:_ `consulta 15/01/2027`',
   comandos:
     'comandos',
+  visita:
+    'visita DD/MM/AAAA HH:MM Detalle _(opcional)_\n' +
+    '_Ejemplo:_ `visita 15/01/2027 16:30 Juan Pérez`',
 };
 
 function formatError(comando, motivo = '') {
@@ -426,12 +503,71 @@ async function handleConsulta(rawText) {
   return ocupado ? '🔴 Ocupado' : '🟢 Disponible';
 }
 
+function handleVisita(rawText) {
+  const rest = rawText.replace(/^visita\b/i, '').trim();
+  const tokens = rest.split(/\s+/).filter(Boolean);
+
+  if (tokens.length < 2) {
+    return formatError('visita', 'faltan día u horario');
+  }
+
+  const dateObj = parseDateInput(tokens[0]);
+  const timeObj = parseTimeInput(tokens[1]);
+  const detalle = tokens.slice(2).join(' ').trim();
+
+  if (!dateObj) return formatError('visita', 'fecha inválida');
+  if (!timeObj) return formatError('visita', 'horario inválido, usá HH:MM (ej: 16:30)');
+
+  // Construye la fecha exacta en horario de Argentina (UTC-3)
+  const mm = String(dateObj.month).padStart(2, '0');
+  const dd = String(dateObj.day).padStart(2, '0');
+  const isoArgentina = `${dateObj.year}-${mm}-${dd}T${timeObj.normalized}:00-03:00`;
+
+  const visitTimestamp = Date.parse(isoArgentina);
+  const now = Date.now();
+
+  if (visitTimestamp <= now) {
+    return '⚠️ La fecha y horario de la visita deben ser posteriores al momento actual.';
+  }
+
+  const reminderTimestamp = visitTimestamp - 24 * 60 * 60 * 1000;
+  const faltanMenosDe24Hs = reminderTimestamp <= now;
+
+  const visitas = loadVisitas();
+  visitas.push({
+    id: String(now),
+    fecha: dateObj.normalized,
+    hora: timeObj.normalized,
+    detalle,
+    visitTimestamp,
+    reminderTimestamp,
+    notified: faltanMenosDe24Hs,
+  });
+  saveVisitas(visitas);
+
+  let respuesta =
+    `✅ *Visita agendada*\n` +
+    `📅 Fecha: *${dateObj.normalized}*\n` +
+    `🕒 Horario: *${timeObj.normalized} hs*`;
+
+  if (detalle) {
+    respuesta += `\n👤 Detalle: *${detalle}*`;
+  }
+
+  respuesta += faltanMenosDe24Hs
+    ? '\nℹ️ _Como faltan menos de 24 hs, no se enviará recordatorio previo._'
+    : '\n⏰ _Te voy a recordar por acá 24 hs antes._';
+
+  return respuesta;
+}
+
 function handleComandos() {
   return (
     '📋 *COMANDOS DISPONIBLES*\n\n' +
     `1️⃣ *Consultar disponibilidad:*\n${FORMATOS.consulta}\n\n` +
     `2️⃣ *Registrar una reserva:*\n${FORMATOS.reservar}\n\n` +
     `3️⃣ *Cancelar una reserva:*\n${FORMATOS.cancelar}`
+    `4️⃣ *Agendar una visita (avisa 24 hs antes):*\n${FORMATOS.visita}`
   );
 }
 
@@ -493,6 +629,7 @@ async function startBot() {
     }
 
     if (connection === 'close') {
+      activeSock = null;
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
       console.log(`⚠️ Conexión cerrada (código ${statusCode}). Reconectando: ${shouldReconnect}`);
@@ -502,6 +639,7 @@ async function startBot() {
         console.log('❌ Sesión cerrada desde el teléfono. Borrá la carpeta "auth_info_baileys" y volvé a escanear el QR.');
       }
     } else if (connection === 'open') {
+      activeSock = sock;
       console.log('✅ Bot conectado a WhatsApp y listo para recibir comandos.');
     }
   });
@@ -546,6 +684,8 @@ async function startBot() {
           reply = await handleCancelar(text);
         } else if (firstWord === 'consulta') {
           reply = await handleConsulta(text);
+        } else if (firstWord === 'visita') {
+          reply = handleVisita(text);
         } else if (firstWord === 'comandos') {
           reply = handleComandos();
         } else {
@@ -571,3 +711,4 @@ async function startBot() {
 }
 
 startBot();
+setInterval(checkAndSendReminders, 30 * 1000);
